@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Блок-мир VR</title>
+<style>
+body{margin:0;overflow:hidden;font:14px system-ui,sans-serif}
+#hud{position:fixed;top:10px;left:10px;width:300px;max-height:85vh;overflow:auto;background:#fffffff0;border:3px solid #222;border-radius:8px;padding:10px}
+button,input{font:inherit;margin:3px 2px;padding:6px 9px;border:2px solid #222;border-radius:5px;background:#fff;cursor:pointer}
+button.on{background:#0a74da;color:#fff}.sw{width:26px;height:26px;padding:0}
+#hint{position:fixed;bottom:70px;width:100%;text-align:center;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
+#x{position:fixed;top:50%;left:50%;width:6px;height:6px;margin:-3px;background:#fff;border:1px solid #000;border-radius:50%}
+canvas{touch-action:none}#touch button{position:fixed;user-select:none;-webkit-user-select:none;touch-action:none;background:#fffc;min-width:64px;min-height:48px}
+#joy{position:fixed;left:20px;bottom:20px;width:120px;height:120px;border-radius:50%;background:#fff6;border:3px solid #fff;touch-action:none}
+body.st #hud,body.st #joy,body.st #x,body.st #touch button:not(#bSplit){display:none}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head><body><div id="x"></div><div id="touch"></div><div id="hud"></div>
+<div id="hint">Клик — управление. WASD, пробел, ЛКМ/ПКМ или Q/E — схватить и бросить, M/Tab — меню</div>
+<script type="module">
+import * as T from 'three';
+import {VRButton} from 'three/addons/webxr/VRButton.js';
+import {StereoEffect} from 'three/addons/effects/StereoEffect.js';
+import {Reflector} from 'three/addons/objects/Reflector.js';
+const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),$=id=>document.getElementById(id);
+const PAL=['#f5cd30','#e2231a','#0d69ac','#4b974b','#111111','#f2f3f3','#ff66cc','#00e5ff'];
+const PRE={'Новичок 3D':{body:1,skin:'#d9b3a8',hc:'#d9b3a8',torso:'#3b82c4',pants:'#2f5257',pat:0,face:0,hat:0},
+'Качок':{body:2,skin:'#a9adc4',hc:'#a9adc4',torso:'#a9adc4',pants:'#111111',pat:0,face:0,hat:0},
+'Классический Нуб':{body:0,skin:'#f5cd30',torso:'#0d69ac',pants:'#4b974b',pat:0,face:0,hat:0},
+'Неон-Ниндзя':{body:0,skin:'#222233',torso:'#111111',pants:'#111111',pat:1,face:4,hat:5},
+'Строитель':{body:0,skin:'#d9a066',torso:'#ff8800',pants:'#334455',pat:3,face:0,hat:1},
+'Золотой Бот':{body:0,skin:'#ffcc33',torso:'#c99700',pants:'#8a6a00',pat:2,face:4,hat:3}};
+const id=Math.random().toString(36).slice(2,9);
+let cfg={name:'Игрок'+id.slice(0,3),hs:0,hc:'#f5cd30',gc:'#00e5ff',sz:1,...PRE['Новичок 3D']};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem('rbvr')))}catch{}
+let sound=true,ac;
+function beep(f,d=.08,type='square',to=f){if(!sound)return;ac??=new AudioContext();ac.resume();const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(to,t+d);g.gain.setValueAtTime(.08,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start();o.stop(t+d)}
+
+const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.xr.enabled=true;document.body.append(renderer.domElement);
+document.body.append(VRButton.createButton(renderer,{optionalFeatures:['hand-tracking','local-floor','bounded-floor']}));
+const scene=new T.Scene();scene.background=new T.Color('#87ceeb');
+const camera=new T.PerspectiveCamera(75,innerWidth/innerHeight,.05,200),rig=new T.Group();rig.add(camera);scene.add(rig);camera.position.y=1.6;camera.layers.enable(0);
+onresize=()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);document.dispatchEvent(new Event('fit'))};
+document.addEventListener('fit',()=>effect.setSize(innerWidth,innerHeight));
+scene.add(new T.HemisphereLight('#fff','#668866',1.8));
+const sun=new T.DirectionalLight('#fff',1.6);sun.position.set(8,15,6);sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20});sun.shadow.mapSize.set(2048,2048);scene.add(sun);
+
+function tex(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),c);const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t}
+const stud=(col,rx,ry)=>{const t=tex(64,64,g=>{g.fillStyle=col;g.fillRect(0,0,64,64);g.fillStyle='#0003';g.beginPath();g.arc(33,34,19,0,7);g.fill();g.fillStyle='#fff3';g.beginPath();g.arc(31,30,18,0,7);g.fill();g.strokeStyle='#0002';g.strokeRect(0,0,64,64)});t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(rx,ry);return t};
+const mat=(c,o={})=>new T.MeshStandardMaterial({color:c,...o});
+function mesh(geo,m,parent=scene,x=0,y=0,z=0){const o=new T.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
+const box=(w,h,d)=>new T.BoxGeometry(w,h,d);
+mesh(box(40,1,40),mat('#fff',{map:stud('#5a9e4b',40,40)}),scene,0,-.5,0);
+const plats=[];
+function plat(x,z,w,h,d,c){plats.push({x,z,w,d,h});mesh(box(w,h,d),mat('#fff',{map:stud(c,w*2,d*2)}),scene,x,h/2,z)}
+plat(-5,-2,2,.4,2,'#e2231a');plat(-7,-4,2,.8,2,'#f5cd30');plat(-7,-7,2,1.2,2,'#0d69ac');plat(-4,-8,2,1.6,2,'#aa55cc');
+mesh(new T.CylinderGeometry(1,1,.04,32),mat('#888'),scene,0,.02,0);
+const ramp=mesh(box(3,.2,Math.hypot(5,1.5)),mat('#fff',{map:stud('#999999',6,10)}),scene,6,.65,-4.5);ramp.rotation.x=Math.atan(1.5/5);
+function ground(x,z,y){let g=0;for(const p of plats)if(Math.abs(x-p.x)<p.w/2&&Math.abs(z-p.z)<p.d/2&&p.h<=y+.45)g=Math.max(g,p.h);
+if(Math.abs(x-6)<1.5&&z<-2&&z>-7){const h=(-2-z)*.3+.1;if(h<=y+.45)g=Math.max(g,h)}return g}
+const blocked=(x,z,y)=>Math.abs(x)>19||Math.abs(z)>19||plats.some(p=>Math.abs(x-p.x)<p.w/2+.2&&Math.abs(z-p.z)<p.d/2+.2&&p.h>y+.45);
+
+const mirror=new Reflector(new T.PlaneGeometry(3.6,2.6),{textureWidth:1024,textureHeight:768,color:0x999999});mirror.position.set(0,1.4,-3.5);scene.add(mirror);mirror.camera.layers.enable(3);
+mesh(box(3.8,2.8,.1),mat('#333'),scene,0,1.4,-3.57);
+
+const objs=[];
+for(let i=0;i<8;i++){const ball=i%2,m=mesh(ball?new T.SphereGeometry(.17,20,14):box(.3,.3,.3),mat(PAL[i]),scene,1.4+(i%4)*.55,.6,-1-Math.floor(i/4)*.7);objs.push({m,v:V(),owner:null,held:null})}
+
+function face(c){return tex(128,128,g=>{g.fillStyle=c.skin;g.fillRect(0,0,128,128);g.fillStyle=g.strokeStyle='#111';g.lineWidth=6;const f=+c.face;
+const eye=x=>{g.beginPath();g.arc(x,50,8,0,7);g.fill()},line=(a,b,d,e)=>{g.beginPath();g.moveTo(a,b);g.lineTo(d,e);g.stroke()};
+if(f==1){g.fillRect(22,40,36,22);g.fillRect(70,40,36,22);line(22,44,106,44)}else if(f==4){g.fillRect(14,34,100,34);g.fillStyle=c.gc;g.fillRect(24,46,80,10)}else{eye(42);f==3?line(76,50,98,50):eye(86);if(f==2){line(26,26,56,40);line(102,26,72,40)}}
+g.beginPath();f==2?g.arc(64,112,24,3.6,5.8):g.arc(64,76,28,.4,2.7);g.stroke()})}
+function shirt(c){return tex(128,128,g=>{g.fillStyle=c.torso;g.fillRect(0,0,128,128);g.fillStyle='#fff8';const p=+c.pat;
+if(p==1)for(let y=10;y<128;y+=30)g.fillRect(0,y,128,10);if(p==2){g.fillRect(34,80,60,28);g.fillRect(50,0,5,45);g.fillRect(73,0,5,45)}if(p==3){g.fillStyle='#0007';g.fillRect(58,0,12,128);g.fillStyle=c.gc;g.fillRect(12,70,34,10);g.fillRect(82,70,34,10)}})}
+const cap=new T.CapsuleGeometry(.5,1,6,14).rotateX(Math.PI/2),ball=new T.SphereGeometry(.5,18,14);
+function place(m,A,B,w){const d=B.clone().sub(A),l=d.length();m.position.copy(A).add(B).multiplyScalar(.5);m.quaternion.setFromUnitVectors(V(0,0,1),d.normalize());m.scale.set(w,w,(l+w*.7)/2)}
+const lathe=pts=>new T.LatheGeometry(pts.map(p=>new T.Vector2(p[0],p[1])),28);
+function makeAvatar(c,self){const a={g:new T.Group(),head:new T.Group(),body:new T.Group(),legs:[],arms:[],phase:0,last:V(),type:+(c.body??0)};a.g.add(a.head,a.body);
+const b=a.type,buff=b==2,sk=mat(c.skin,{roughness:.7}),pm=mat(c.pants,{roughness:.6});
+if(!b){mesh(box(.4,.4,.4),[sk,sk,sk,sk,sk,mat('#fff',{map:face(c)})],a.head);mesh(box(.5,.6,.25),mat('#fff',{map:shirt(c)}),a.body,0,-.5,0)}
+else{mesh(lathe([[0,-.19],[.14,-.19],[.18,-.16],[.19,-.1],[.19,.1],[.18,.16],[.14,.19],[0,.19]]),sk,a.head);
+mesh(new T.CylinderGeometry(.192,.192,.26,20,1,true,Math.PI-.9,1.8),mat('#fff',{map:face(c)}),a.head);
+const tm=buff?sk:mat('#fff',{map:shirt(c),roughness:.7}),w=buff?.29:.24,n=buff?.16:.19;
+mesh(lathe([[0,-.3],[n,-.29],[n-.01,-.15],[w,.1],[w-.03,.21],[.08,.29],[0,.3]]),tm,a.body,0,-.5,0).scale.z=.65;
+if(buff){for(const x of[-.11,.11])mesh(ball,sk,a.body,x,-.38,-.12).scale.set(.23,.17,.13);mesh(lathe([[0,-.17],[.15,-.15],[.175,.06],[0,.06]]),pm,a.body,0,-.73,0).scale.z=.72}
+for(const x of[-w,w])mesh(ball,sk,a.body,x,-.31,0).scale.setScalar(buff?.23:.15)}
+for(const x of[-.125,.125]){const p=new T.Group();p.position.set(x,-.8,0);a.body.add(p);a.legs.push(p);
+if(!b)mesh(box(.24,.8,.24),pm,p,0,-.4,0);else{const lm=buff?sk:pm;place(mesh(cap,lm,p),V(),V(0,-.38,0),buff?.22:.2);place(mesh(cap,lm,p),V(0,-.38,0),V(x*.15,-.72,0),buff?.16:.18);
+mesh(ball,buff?sk:pm,p,x*.15,-.76,-.04).scale.set(.18,.11,.28);if(buff)place(mesh(cap,pm,p),V(0,0,0),V(0,-.13,0),.235)}}
+for(let i=0;i<2;i++)a.arms.push([0,1].map(()=>mesh(b?cap:box(1,1,2),sk,a.g)));
+const tag=new T.Sprite(new T.SpriteMaterial({map:tex(256,64,g=>{g.fillStyle='#0008';g.fillRect(0,0,256,64);g.fillStyle='#fff';g.font='bold 30px sans-serif';g.textAlign='center';g.fillText(String(c.name).slice(0,14),128,43)})}));tag.scale.set(.8,.2,1);tag.position.y=.62;a.head.add(tag);
+if(self)a.head.traverse(o=>o.layers.set(3));scene.add(a.g);return a}
+function moveAvatar(a,p,q,dt,hands){const sp=Math.hypot(p.x-a.last.x,p.z-a.last.z)/Math.max(dt,.001);a.last.copy(p);a.head.position.copy(p);a.head.quaternion.copy(q);a.body.position.copy(p);const y=new T.Euler().setFromQuaternion(q,'YXZ').y;a.body.rotation.y=y;a.phase+=dt*9;const s=Math.sin(a.phase)*Math.min(sp,1)*.6;a.legs[0].rotation.x=s;a.legs[1].rotation.x=-s;
+const Y=V(0,1,0),buff=a.type==2;a.arms.forEach((m,i)=>{const d=i?1:-1,sh=V(d*(buff?.31:.27),-.31,0).applyAxisAngle(Y,y).add(p),h=hands[i],wr=h?.length==63?V(h[0],h[1],h[2]):V(d*.08,-.58,0).applyAxisAngle(Y,y).add(sh);
+const el=sh.clone().add(wr).multiplyScalar(.5).add(V(d*.09,-.09,.05).applyAxisAngle(Y,y));place(m[0],sh,el,buff?.17:a.type?.12:.13);place(m[1],el,wr,buff?.13:a.type?.09:.12)})}
+
+// Рука: 21 точка (запястье + 5 пальцев по 4 сустава)
+const unit=box(1,1,1),round=new T.SphereGeometry(.7,10,8),cone=new T.ConeGeometry(.6,1,8).rotateX(Math.PI/2);
+function makeHand(c){const s=+c.hs,g=new T.Group(),k=[.6,1,2][c.sz],glow=mat(c.gc,{emissive:c.gc,emissiveIntensity:1.2});
+const base=s==1?mat('#556070',{metalness:.8,roughness:.3}):s==2?mat(c.hc,{roughness:.9}):s==3?mat(c.hc,{transparent:true,opacity:.55,emissive:c.hc,emissiveIntensity:.6}):mat(c.hc);
+const smooth=s==0||s==4,segs=[],meta=[];for(let i=0;i<5;i++)meta.push(mesh(s==3?round:smooth?cap:unit,base,g));for(let i=0;i<15;i++){const tip=i%3==2,m=mesh(s==3?round:s==2&&tip?cone:smooth?cap:unit,s==2&&tip?mat('#eee'):s==1&&i%3==1?glow:base,g);segs.push(m)}
+const palm=mesh(s==3?round:smooth?ball:unit,base,g),cuff=mesh(unit,glow,g);g.userData={segs,meta,palm,cuff,s,k};cuff.visible=!smooth;scene.add(g);return g}
+const P=Array.from({length:21},()=>V()),Z=V(0,0,1);
+function drawHand(g,a){const{segs,meta,palm,cuff,s,k}=g.userData;for(let i=0;i<21;i++){P[i].fromArray(a,i*3);if(i)P[i].sub(P[0]).multiplyScalar(k).add(P[0])}
+const w=[.022,.02,.022,.024,.036][s]*k;
+segs.forEach((m,i)=>{const j=1+Math.floor(i/3)*4+i%3,A=P[j],B=P[j+1],d=B.clone().sub(A),l=d.length();m.position.copy(A).add(B).multiplyScalar(.5);m.quaternion.setFromUnitVectors(Z,d.normalize());const t=w*(j<5?1.25:1.1-(i%3)*.1);m.scale.set(t,t,m.geometry==cap?(l+t*.7)/2:l+t*.3)});
+meta.forEach((m,i)=>{const B=P[1+i*4];place(m,P[0],B,w*1.35);if(m.geometry!=cap)m.scale.z=P[0].distanceTo(B)});
+const f=P[9].clone().sub(P[0]),side=P[5].clone().sub(P[17]).normalize(),n=side.clone().cross(f).normalize();side.copy(f).normalize().cross(n);
+const q=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(side,n,f.clone().normalize()));
+palm.position.copy(P[0]).addScaledVector(f,.55);palm.quaternion.copy(q);palm.scale.set(.085*k,(s==4?.065:.03)*k,f.length()*1.1);
+cuff.position.copy(P[0]);cuff.quaternion.copy(q);cuff.scale.set(.09*k,.05*k,.035*k)}
+function pose(side,curl,pos,q){const out=[0,0,0];for(let f=0;f<5;f++){let p=f?V(side*(-.033+.022*(f-1)),0,-.08):V(-side*.03,-.01,-.025),a=0;out.push(...p.toArray());
+for(let j=0;j<3;j++){a+=curl*(f?1.1:.5);const d=f?V(0,-Math.sin(a),-Math.cos(a)):V(-side*(.7-curl*.5*j),-curl*.4,-.7).normalize();p.addScaledVector(d,.028);out.push(...p.toArray())}}
+for(let i=0;i<63;i+=3)V(...out.slice(i,i+3)).applyQuaternion(q).add(pos).toArray(out,i);return out}
+
+let me,myHands=[];
+function rebuild(){if(me)for(const o of[me.g,...myHands])scene.remove(o);me=makeAvatar(cfg,true);myHands=[makeHand(cfg),makeHand(cfg)];try{localStorage.setItem('rbvr',JSON.stringify(cfg))}catch{}}
+
+// Сеть: PeerJS (звезда через хоста) + BroadcastChannel для соседних вкладок
+let peer,bc,conns=[],isHost=false,status='Не в комнате',code='';
+const remotes=new Map();
+function drop(i){const r=remotes.get(i);if(!r)return;scene.remove(r.a.g,...r.h);remotes.delete(i);objs.forEach(o=>{if(o.owner==i)o.owner=null});ui()}
+function receive(d){if(!d||d.id==id)return;if(d.t=='bye')return drop(d.id);let r=remotes.get(d.id);const key=JSON.stringify(d.c);
+if(!r||r.key!=key){const fresh=!r;if(r)scene.remove(r.a.g,...r.h);r={key,a:makeAvatar(d.c),h:[makeHand(d.c),makeHand(d.c)]};remotes.set(d.id,r);if(fresh){beep(440,.3,'sine',880);ui()}}
+r.d=d;r.t=performance.now();for(const[i,p,q]of d.o){const o=objs[i];if(!o||o.held!=null)continue;o.owner=d.id;o.m.position.fromArray(p);o.m.quaternion.fromArray(q)}}
+const send=m=>{bc?.postMessage(m);conns.forEach(c=>c.open&&c.send(m))};
+function leave(){send({t:'bye',id});bc?.close();peer?.destroy();bc=peer=null;conns=[];[...remotes.keys()].forEach(drop);status='Не в комнате';code='';ui()}
+function wire(c){c.on('open',()=>{conns.push(c);status='Соединено: '+code;ui()});c.on('data',d=>{c.pid=d.id;receive(d);if(isHost)conns.forEach(o=>o!=c&&o.open&&o.send(d))});c.on('close',()=>{conns=conns.filter(x=>x!=c);if(isHost){drop(c.pid);conns.forEach(o=>o.send({t:'bye',id:c.pid}))}else[...remotes.keys()].forEach(drop)})}
+function join(host,value){leave();isHost=host;code=host?Math.random().toString(36).slice(2,7).toUpperCase():value.trim().toUpperCase().replace('RBVR-','');if(!code){status='Введите код комнаты';return ui()}
+status=(host?'Комната: ':'Подключаемся: ')+code;bc=new BroadcastChannel('rbvr-'+code);bc.onmessage=e=>receive(e.data);
+if(window.Peer){peer=host?new Peer('rbvr-'+code):new Peer();peer.on('open',()=>{if(!host)wire(peer.connect('rbvr-'+code))});peer.on('connection',wire);peer.on('error',()=>{status='Сеть недоступна для '+code+' (вкладки работают)';ui()})}ui()}
+addEventListener('pagehide',()=>send({t:'bye',id}));
+
+// Меню: общий список для ПК и VR
+const TABS=['Руки','Скин','Мультиплеер','Настройки'];let tab=0;
+const opt=(l,k,names)=>({l,k,names}),col=(l,k)=>({l,k,color:true});
+const ITEMS=[[opt('Стиль','hs',['Живые','Мех','Когти','Слайм','Перчатки']),col('Цвет рук','hc'),col('Подсветка','gc'),opt('Размер','sz',['Мини','Обычный','Гигант'])],
+[...Object.keys(PRE).map(n=>({l:n,act:()=>{Object.assign(cfg,PRE[n]);rebuild()}})),opt('Фигура','body',['Блочная','Обычная','Качок']),col('Кожа','skin'),col('Торс','torso'),col('Штаны','pants'),opt('Узор','pat',['Однотонный','Полосы','Худи','Куртка']),opt('Лицо','face',['Улыбка','Очки','Злой','Подмигивание','Визор']),opt('Убор','hat',['Нет','Кепка','Корона','Наушники','Цилиндр','Рожки'])],
+[{l:'Создать комнату',act:()=>join(true)},{l:'Подключиться по коду',act:()=>join(false,typed)},{l:'Выйти',act:leave}],
+[{l:'Звук вкл/выкл',act:()=>{sound=!sound}},{l:'Сбросить предметы',act:()=>objs.forEach((o,i)=>{o.owner=id;o.v.set(0,0,0);o.m.position.set(1.4+(i%4)*.55,.6,-1-Math.floor(i/4)*.7)})}]];
+let typed='';
+const label=it=>it.names?it.l+': '+it.names[cfg[it.k]]:it.color?it.l+': '+cfg[it.k]:it.l;
+function press(it){beep(700);if(it.act)it.act();else{cfg[it.k]=it.color?PAL[(PAL.indexOf(cfg[it.k])+1)%PAL.length]:(+cfg[it.k]+1)%it.names.length;rebuild()}ui()}
+const hud=$('hud');
+function el(tag,text,fn,p=hud){const e=document.createElement(tag);e.textContent=text;if(fn)e.onclick=fn;p.append(e);return e}
+function ui(){hud.innerHTML='';TABS.forEach((n,i)=>el('button',n,()=>{tab=i;beep(600);ui()}).className=i==tab?'on':'');el('div','');
+if(tab==1||tab==2){const n=el('input','');n.value=cfg.name;n.placeholder='Никнейм';n.onchange=()=>{cfg.name=n.value.slice(0,14);rebuild()}}
+if(tab==2){const c=el('input','');c.value=typed;c.placeholder='Код комнаты';c.oninput=()=>typed=c.value;el('p',status+'. Игроков: '+(remotes.size+1))}
+for(const it of ITEMS[tab]){const d=el('div','');if(it.color){el('b',it.l,null,d);el('br','',null,d);for(const c of PAL){const b=el('button','',()=>{cfg[it.k]=c;rebuild();beep(700)},d);b.className='sw';b.style.background=c;b.title=c}const i=el('input','',null,d);i.type='color';i.value=cfg[it.k];i.onchange=()=>{cfg[it.k]=i.value;rebuild()}}else el('button',label(it),()=>press(it),d)}
+drawPanel()}
+const cv=document.createElement('canvas');cv.width=512;cv.height=640;const ptex=new T.CanvasTexture(cv);ptex.colorSpace=T.SRGBColorSpace;
+const panel=mesh(new T.PlaneGeometry(.48,.6),new T.MeshBasicMaterial({map:ptex}),rig);panel.visible=false;
+function drawPanel(){const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,512,640);g.font='bold 22px sans-serif';
+TABS.forEach((n,i)=>{g.fillStyle=i==tab?'#0a74da':'#ddd';g.fillRect(i*128+2,2,124,54);g.fillStyle=i==tab?'#fff':'#111';g.fillText(n.slice(0,9),i*128+10,37)});
+ITEMS[tab].forEach((it,i)=>{g.fillStyle='#eee';g.fillRect(10,66+i*52,492,46);g.fillStyle=it.color?cfg[it.k]:'#111';if(it.color)g.fillRect(440,72+i*52,50,34);g.fillStyle='#111';g.fillText(label(it),24,97+i*52)});
+g.fillText(status+' | '+(remotes.size+1),12,630);ptex.needsUpdate=true}
+function panelPress(uv){const x=uv.x*512,y=(1-uv.y)*640;if(y<60){tab=Math.min(3,x/128|0);beep(600);ui()}else{const it=ITEMS[tab][(y-66)/52|0];if(it)press(it)}}
+function togglePanel(){panel.visible=!panel.visible;if(panel.visible){const h=camera.position,y=new T.Euler().setFromQuaternion(camera.quaternion,'YXZ').y;panel.position.set(h.x-Math.sin(y)*.55,h.y-.2,h.z-Math.cos(y)*.55);panel.rotation.set(0,y,0);drawPanel()}beep(500)}
+
+const keys={},mouse=[false,false,false];let yaw=0,pitch=0,vy=0,snapped=false;
+addEventListener('keydown',e=>{if(e.target.tagName=='INPUT')return;keys[e.code]=true;if(e.code=='KeyM'||e.code=='Tab'){e.preventDefault();hud.hidden=!hud.hidden;document.exitPointerLock()}});
+addEventListener('keyup',e=>keys[e.code]=false);
+renderer.domElement.onclick=()=>{if(!matchMedia('(pointer:coarse)').matches)renderer.domElement.requestPointerLock()};
+addEventListener('mousedown',e=>{if(document.pointerLockElement)mouse[e.button]=true});addEventListener('mouseup',e=>mouse[e.button]=false);
+addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('mousemove',e=>{if(document.pointerLockElement){yaw-=e.movementX*.002;pitch=Math.max(-1.5,Math.min(1.5,pitch-e.movementY*.002))}});
+
+const xr=[0,1].map(i=>{const h=renderer.xr.getHand(i),grip=renderer.xr.getControllerGrip(i),ray=renderer.xr.getController(i),o={h,grip,ray,src:null};rig.add(h,grip,ray);ray.addEventListener('connected',e=>o.src=e.data);ray.addEventListener('disconnected',()=>o.src=null);return o});
+const J=['wrist',...['thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip'],...['index','middle','ring','pinky'].flatMap(f=>['proximal','intermediate','distal'].map(s=>f+'-finger-phalanx-'+s).concat(f+'-finger-tip'))];
+const st=[0,1].map(()=>({down:false,obj:null,last:V(),vel:V(),touch:false,btn:[],palm:false,pts:[]}));
+const mobile=matchMedia('(pointer:coarse)').matches,effect=new StereoEffect(renderer),hold=[false,false];
+let gyro=null,gyroOn=false,stereo=false,cam=null,mp=[null,null],joy={x:0,y:0},fingers=new Map();
+let mode='hands',hintT;const padWalk={x:0,y:0},padBtn=[];
+const say=t=>{$('hint').textContent=t;clearTimeout(hintT);hintT=setTimeout(()=>$('hint').textContent='',6000)};
+function chooser(){if(stereo)return setStereo(false);const d=el('div','',null,document.body);d.style.cssText='position:fixed;inset:0;display:flex;gap:12px;align-items:center;justify-content:center;background:#000b';
+el('button','Жесты (камера)',async()=>{d.remove();mode='hands';const wait=setStereo(true);if(!cam)await toggleTracking();await wait},d);
+el('button','Контроллеры',async()=>{d.remove();mode='pad';if(cam)toggleTracking();say('Нажмите кнопку на геймпаде. Без него работают касания');await setStereo(true)},d);
+el('button','Отмена',()=>d.remove(),d)}
+function pollPad(dt){padWalk.x=padWalk.y=0;if(mode!='pad'||!stereo)return;const g=[...(navigator.getGamepads?.()||[])].find(Boolean);if(!g)return;
+const dead=v=>Math.abs(v||0)>.18?v:0,on=n=>!!g.buttons[n]?.pressed,edge=(k,v)=>{const r=v&&!padBtn[k];padBtn[k]=v;return r};
+padWalk.x=dead(g.axes[0]);padWalk.y=dead(g.axes[1]);yaw-=dead(g.axes[2])*2*dt;if(edge(0,on(0)))jump();if(edge(3,on(3)))togglePanel();
+for(const[i,a,b]of[[0,4,6],[1,5,7]]){const v=on(a)||on(b);if(edge(10+i,v)){if(panel.visible)tap();else hold[i]=true}if(!v&&padBtn[20+i])hold[i]=false;padBtn[20+i]=v}}
+function btn(text,style,down,up){const b=el('button',text,null,$('touch'));b.style.cssText=style;b.onpointerdown=e=>{e.preventDefault();down(b)};if(up)b.onpointerup=b.onpointercancel=b.onpointerleave=up;return b}
+function onOri(e){if(e.alpha==null)return;const r=Math.PI/180,o=(screen.orientation?.angle??window.orientation??0)*r;
+const q=new T.Quaternion().setFromEuler(new T.Euler(e.beta*r,e.alpha*r,-e.gamma*r,'YXZ')).multiply(new T.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2)).multiply(new T.Quaternion().setFromAxisAngle(V(0,0,1),-o));
+if(!gyro)yaw-=new T.Euler().setFromQuaternion(q,'YXZ').y;gyro=q}
+async function startGyro(){try{if(window.DeviceOrientationEvent?.requestPermission&&await DeviceOrientationEvent.requestPermission()!='granted')return say('Нет доступа к гироскопу');gyro=null;gyroOn=true;addEventListener('deviceorientation',onOri);setTimeout(()=>{if(gyroOn&&!gyro){stopGyro();say(isSecureContext?'Датчик не отвечает':'Браузер блокирует гироскоп без HTTPS или localhost')}},2000)}catch{say('Гироскоп недоступен (нужен HTTPS)')}}
+function stopGyro(){if(gyro)yaw=new T.Euler().setFromQuaternion(camera.quaternion,'YXZ').y+rig.rotation.y;gyroOn=false;gyro=null;removeEventListener('deviceorientation',onOri)}
+async function setStereo(v){stereo=v;document.body.classList.toggle('st',v);$('bSplit').textContent=v?'✕':'VR-экран';panel.visible=false;
+if(v){if(!gyroOn)await startGyro();try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch{}}
+else{renderer.setScissorTest(false);if(document.fullscreenElement)document.exitFullscreen()}onresize()}
+async function toggleTracking(){if(cam){cam.video.srcObject.getTracks().forEach(t=>t.stop());cam=null;mp=[null,null];return say('Трекинг выключен')}
+if(!isSecureContext||!navigator.mediaDevices)return say('Камера для жестов работает только по HTTPS или localhost');say('Загрузка трекинга рук…');let stream;try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:640,height:480}});
+const u='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',M=await import(u+'/vision_bundle.mjs');
+const lm=await M.HandLandmarker.createFromOptions(await M.FilesetResolver.forVisionTasks(u+'/wasm'),{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:2});
+const video=document.createElement('video');video.srcObject=stream;video.muted=true;video.playsInline=true;await video.play();cam={video,lm,time:-1};say('Покажите руки задней камере. Щипок: взять или телепорт')}
+catch(e){stream?.getTracks().forEach(t=>t.stop());say('Трекинг не запустился: '+e.message)}}
+function detect(){const v=cam?.video;if(!v||v.currentTime==cam.time||v.readyState<2)return;cam.time=v.currentTime;const res=cam.lm.detectForVideo(v,performance.now()),w=v.videoWidth,h=v.videoHeight,f=Math.max(w,h)/1.3;mp=[null,null];
+res.landmarks.forEach((l,n)=>{const wl=res.worldLandmarks[n],pix=Math.hypot((l[9].x-l[0].x)*w,(l[9].y-l[0].y)*h),real=Math.hypot(wl[9].x-wl[0].x,wl[9].y-wl[0].y),d=Math.min(.9,Math.max(.25,f*real/Math.max(pix,1)));
+const X=(l[0].x-.5)*w/f*d,Y=-(l[0].y-.5)*h/f*d;
+// задняя камера не зеркалит, поэтому метки Left/Right меняются местами
+mp[res.handedness[n][0].categoryName=='Left'?1:0]=wl.map(p=>V(X+p.x-wl[0].x,Y-p.y+wl[0].y,-d-p.z+wl[0].z))})}
+function tap(){if(panel.visible){rc.set(headP,V(0,0,-1).applyQuaternion(headQ));const h=rc.intersectObject(panel)[0];if(h)return panelPress(h.uv)}hold[1]=!hold[1]}
+for(const[i,t]of['Хват Л','Хват П'].entries())btn(t,`right:${i?12:96}px;bottom:24px`,()=>hold[i]=true,()=>hold[i]=false);
+btn('Прыжок','right:12px;bottom:84px',()=>jump());
+btn('Меню','right:12px;top:10px',()=>{if(stereo)togglePanel();else hud.hidden=!hud.hidden});
+btn('VR-экран','left:50%;bottom:8px;transform:translateX(-50%)',()=>{}).id='bSplit';
+btn('Гироскоп','right:12px;top:66px',()=>gyroOn?stopGyro():startGyro());
+btn('Трекинг','right:12px;top:122px',toggleTracking);
+$('bSplit').onpointerdown=null;$('bSplit').onclick=chooser;
+if(mobile){hud.hidden=true;const j=el('div','',null,document.body);j.id='joy';say('Джойстик: ходьба. Палец по экрану: обзор');
+const jm=e=>{const r=j.getBoundingClientRect();joy.x=Math.max(-1,Math.min(1,(e.clientX-r.left-60)/50));joy.y=Math.max(-1,Math.min(1,(e.clientY-r.top-60)/50))};
+j.onpointerdown=e=>{j.setPointerCapture(e.pointerId);jm(e)};j.onpointermove=e=>{if(j.hasPointerCapture(e.pointerId))jm(e)};j.onpointerup=j.onpointercancel=()=>joy={x:0,y:0}}
+const cvs=renderer.domElement;
+cvs.addEventListener('pointerdown',e=>{if(e.pointerType=='touch')fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:performance.now(),far:0})});
+cvs.addEventListener('pointermove',e=>{const p=fingers.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;p.far+=Math.abs(dx)+Math.abs(dy);yaw-=dx*.005;pitch=Math.max(-1.5,Math.min(1.5,pitch-dy*.005))});
+const end=e=>{const p=fingers.get(e.pointerId);fingers.delete(e.pointerId);if(p&&stereo&&p.far<10&&performance.now()-p.t<250)tap()};cvs.addEventListener('pointerup',end);cvs.addEventListener('pointercancel',end);
+const rc=new T.Raycaster(),headP=V(),headQ=new T.Quaternion();
+function move(dx,dz){const x=camera.getWorldPosition(V()),y=rig.position.y;if(!blocked(x.x+dx,x.z,y))rig.position.x+=dx;if(!blocked(x.x,x.z+dz,y))rig.position.z+=dz}
+
+function updateHand(i,dt){const s=st[i],side=i?1:-1;let pts,down=false,tracked=false,x=null;
+if(renderer.xr.isPresenting){x=xr.find(o=>o.src?.handedness==(i?'right':'left'));if(!x){myHands[i].visible=false;s.pts=[];return}
+if(x.src.hand){const j=J.map(n=>x.h.joints[n]);if(!j.every(Boolean)){myHands[i].visible=false;return}tracked=true;pts=j.flatMap(o=>o.getWorldPosition(V()).toArray());const d=V(...pts.slice(12,15)).distanceTo(V(...pts.slice(24,27)));down=d<(s.down?.04:.025)}
+else{const b=x.src.gamepad.buttons,c=Math.max(b[0]?.value||0,b[1]?.value||0);down=c>.5;pts=pose(side,c*1.1,x.grip.getWorldPosition(V()),x.ray.getWorldQuaternion(new T.Quaternion()))}}
+else if(cam){const h=mp[i];if(!h){myHands[i].visible=false;s.pts=[];s.down=false;if(s.obj){s.obj.held=null;s.obj.v.set(0,0,0);s.obj=null}return}
+tracked=true;pts=h.flatMap(p=>p.clone().applyQuaternion(headQ).add(headP).toArray());down=h[4].distanceTo(h[8])<(s.down?.055:.035)}
+else{down=hold[i]||(i?mouse[2]||keys.KeyE:mouse[0]||keys.KeyQ);pts=pose(side,down?1:.15,V(side*.22,-.22,-.45).applyQuaternion(headQ).add(headP),headQ)}
+myHands[i].visible=true;s.pts=pts;drawHand(myHands[i],pts);
+const tip=V(...pts.slice(24,27)),gp=tip.clone().add(V(...pts.slice(12,15))).multiplyScalar(.5);
+if(dt>0)s.vel.lerp(gp.clone().sub(s.last).divideScalar(dt),.4);s.last.copy(gp);
+if(panel.visible&&(x||tracked)){const l=panel.worldToLocal(tip.clone()),t=Math.abs(l.z)<.02&&Math.abs(l.x)<.24&&Math.abs(l.y)<.3;if(t&&!s.touch)panelPress({x:l.x/.48+.5,y:l.y/.6+.5});s.touch=t}
+if(down&&!s.down){let hit=null;
+if(panel.visible&&(x||tracked)){if(tracked)rc.set(headP,gp.clone().sub(headP).normalize());else rc.set(x.ray.getWorldPosition(V()),V(0,0,-1).applyQuaternion(x.ray.getWorldQuaternion(new T.Quaternion())));hit=rc.intersectObject(panel)[0]}
+if(hit)panelPress(hit.uv);else{let o;if(x||tracked)o=objs.filter(o=>o.held==null&&o.m.position.distanceTo(gp)<.2+.1*cfg.sz).sort((a,b)=>a.m.position.distanceTo(gp)-b.m.position.distanceTo(gp))[0];
+if(!x&&!o){rc.set(headP,tracked?gp.clone().sub(headP).normalize():V(0,0,-1).applyQuaternion(headQ));const h=rc.intersectObjects(objs.filter(o=>o.held==null).map(o=>o.m))[0];if(h&&h.distance<4)o=objs.find(o=>o.m==h.object)}
+if(o){s.obj=o;o.held=i;o.owner=id;beep(300,.1,'sine',600)}
+else if(tracked){rc.set(headP,gp.clone().sub(headP).normalize());const t=rc.ray.intersectPlane(new T.Plane(V(0,1,0),0),V());if(t&&t.distanceTo(headP)<10&&!blocked(t.x,t.z,0)){rig.position.x+=t.x-headP.x;rig.position.z+=t.z-headP.z;rig.position.y=0;beep(900,.12,'sine',300)}}}}
+if(s.obj){const o=s.obj;o.m.position.copy(x||tracked?gp:V(side*.2,-.15,-.8).applyQuaternion(headQ).add(headP));
+if(!down){o.held=null;o.v.copy(x||tracked?s.vel:V(0,.1,-1).applyQuaternion(headQ).multiplyScalar(8)).clampLength(0,15);s.obj=null;beep(600,.15,'triangle',150)}}
+s.down=down;
+if(tracked&&!i){const w=V(...pts.slice(0,3)),a=V(...pts.slice(15,18)).sub(w),b=V(...pts.slice(51,54)).sub(w),palm=b.cross(a).normalize().dot(headP.clone().sub(w).normalize())>.8;if(palm&&!s.palm)togglePanel();s.palm=palm}
+if(x&&!tracked){const g=x.src.gamepad,ax=g.axes[2]||0,ay=g.axes[3]||0,b=n=>g.buttons[n]?.pressed,edge=n=>{const r=b(n)&&!s.btn[n];s.btn[n]=b(n);return r};
+if(i){if(Math.abs(ax)>.7&&!snapped){const a=-Math.sign(ax)*Math.PI/6,h=headP.clone();h.y=rig.position.y;rig.position.sub(h).applyAxisAngle(V(0,1,0),a).add(h);rig.rotation.y+=a}snapped=Math.abs(ax)>.7;if(edge(4))jump()}
+else{const y=new T.Euler().setFromQuaternion(headQ,'YXZ').y,d=V(ax,0,ay).applyAxisAngle(V(0,1,0),y).multiplyScalar(2.5*dt);if(d.length()>.005)move(d.x,d.z);if(edge(4))togglePanel()}}}
+function jump(){if(vy==0){vy=5;beep(250,.2,'square',600)}}
+
+const clock=new T.Clock();
+renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05),vr=renderer.xr.isPresenting;$('x').hidden=vr;
+if(!vr){if(!stereo&&!cam)panel.visible=false;camera.position.set(0,1.6,0);if(gyro)camera.quaternion.setFromAxisAngle(V(0,1,0),yaw-rig.rotation.y).multiply(gyro);else camera.rotation.set(pitch,yaw-rig.rotation.y,0,'YXZ');
+pollPad(dt);const walk=stereo&&fingers.size>1;
+const d=V(!!keys.KeyD-!!keys.KeyA+joy.x+padWalk.x,0,!!keys.KeyS-!!keys.KeyW+joy.y+padWalk.y-walk).clampLength(0,1).applyAxisAngle(V(0,1,0),new T.Euler().setFromQuaternion(camera.quaternion,'YXZ').y+rig.rotation.y).multiplyScalar(3.5*dt);move(d.x,d.z);if(keys.Space)jump()}
+scene.updateMatrixWorld();camera.getWorldPosition(headP);camera.getWorldQuaternion(headQ);
+const g=ground(headP.x,headP.z,rig.position.y);vy-=12*dt;rig.position.y+=vy*dt;if(rig.position.y<=g){rig.position.y=g;vy=0}
+if(!vr)detect();updateHand(0,dt);updateHand(1,dt);moveAvatar(me,headP,headQ,dt,st.map(s=>s.pts));
+for(const o of objs){if(o.held!=null||(o.owner&&o.owner!=id))continue;const p=o.m.position;o.v.y-=9.8*dt;const prev=p.y;p.addScaledVector(o.v,dt);
+const h=ground(p.x,p.z,prev-.16)+.16;if(p.y<h){p.y=h;o.v.y=Math.abs(o.v.y)>1?-o.v.y*.6:0;o.v.x*=.92;o.v.z*=.92;o.m.rotation.x+=o.v.z*dt*4;o.m.rotation.z-=o.v.x*dt*4}
+for(const a of['x','z'])if(Math.abs(p[a])>19){p[a]=Math.sign(p[a])*19;o.v[a]*=-.6}}
+for(const r of remotes.values()){const d=r.d;moveAvatar(r.a,V(...d.p),new T.Quaternion(...d.q),dt,d.h);d.h.forEach((h,i)=>{r.h[i].visible=h.length==63;if(h.length==63)drawHand(r.h[i],h)})}
+if(stereo&&!vr)effect.render(scene,camera);else renderer.render(scene,camera)});
+
+setInterval(()=>{const now=performance.now();for(const[i,r]of remotes)if(now-r.t>5000)drop(i);
+if(!bc)return;send({t:'s',id,c:cfg,p:headP.toArray(),q:headQ.toArray(),h:st.map(s=>s.pts),o:objs.flatMap((o,i)=>o.owner==id?[[i,o.m.position.toArray(),o.m.quaternion.toArray()]]:[])})},60);
+rebuild();ui();
+</script></body></html>
