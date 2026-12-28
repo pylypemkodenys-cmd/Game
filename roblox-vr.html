@@ -9,7 +9,8 @@ button.on{background:#0a74da;color:#fff}.sw{width:26px;height:26px;padding:0}
 #x{position:fixed;top:50%;left:50%;width:6px;height:6px;margin:-3px;background:#fff;border:1px solid #000;border-radius:50%}
 canvas{touch-action:none}#touch button{position:fixed;user-select:none;-webkit-user-select:none;touch-action:none;background:#fffc;min-width:64px;min-height:48px}
 #joy{position:fixed;left:20px;bottom:20px;width:120px;height:120px;border-radius:50%;background:#fff6;border:3px solid #fff;touch-action:none}
-body.st #hud,body.st #joy,body.st #x,body.st #touch button:not(#bSplit){display:none}
+body.st #hud,body.st #joy,body.st .hj,body.st #x,body.st #touch button:not(#bSplit){display:none}
+.hj{position:fixed;width:90px;height:90px;bottom:145px;border-radius:50%;background:#0a74da55;border:3px solid #fff;touch-action:none;display:flex;align-items:center;justify-content:center;color:#fff;user-select:none;-webkit-user-select:none}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
@@ -169,6 +170,8 @@ const st=[0,1].map(()=>({down:false,obj:null,last:V(),vel:V(),touch:false,btn:[]
 const mobile=matchMedia('(pointer:coarse)').matches,effect=new StereoEffect(renderer),hold=[false,false];
 let gyro=null,gyroOn=false,stereo=false,cam=null,mp=[null,null],joy={x:0,y:0},fingers=new Map();
 let mode='hands',hintT;const padWalk={x:0,y:0},padBtn=[];
+const handOff=[V(),V()],handJoy=[null,null],lim=(v,a,b)=>Math.max(a,Math.min(b,v));
+function moveHands(dt){handJoy.forEach((j,i)=>{const o=handOff[i];if(!j){o.multiplyScalar(Math.max(0,1-dt*8));return}o.x=lim(o.x+j.x*dt*1.8,-.5,.5);if(j.depth)o.z=lim(o.z+j.y*dt*1.8,-.45,.25);else o.y=lim(o.y-j.y*dt*1.8,-.5,.6)})}
 const say=t=>{$('hint').textContent=t;clearTimeout(hintT);hintT=setTimeout(()=>$('hint').textContent='',6000)};
 function chooser(){if(stereo)return setStereo(false);const d=el('div','',null,document.body);d.style.cssText='position:fixed;inset:0;display:flex;gap:12px;align-items:center;justify-content:center;background:#000b';
 el('button','Жесты (камера)',async()=>{d.remove();mode='hands';const wait=setStereo(true);if(!cam)await toggleTracking();await wait},d);
@@ -209,6 +212,12 @@ $('bSplit').onpointerdown=null;$('bSplit').onclick=chooser;
 if(mobile){hud.hidden=true;const j=el('div','',null,document.body);j.id='joy';say('Джойстик: ходьба. Палец по экрану: обзор');
 const jm=e=>{const r=j.getBoundingClientRect();joy.x=Math.max(-1,Math.min(1,(e.clientX-r.left-60)/50));joy.y=Math.max(-1,Math.min(1,(e.clientY-r.top-60)/50))};
 j.onpointerdown=e=>{j.setPointerCapture(e.pointerId);jm(e)};j.onpointermove=e=>{if(j.hasPointerCapture(e.pointerId))jm(e)};j.onpointerup=j.onpointercancel=()=>joy={x:0,y:0}}
+if(mobile){let depth=false;
+btn('Руки: вверх/вниз','left:50%;top:10px;transform:translateX(-50%)',b=>{depth=!depth;b.textContent=depth?'Руки: вперёд/назад':'Руки: вверх/вниз'});
+for(const i of[0,1]){const j=el('div',i?'Правая':'Левая',null,document.body);j.className='hj';j.style[i?'right':'left']='20px';let tapT=0;
+const mv=e=>{const r=j.getBoundingClientRect(),c=v=>Math.max(-1,Math.min(1,v/40));handJoy[i]={x:c(e.clientX-r.left-45),y:c(e.clientY-r.top-45),depth}};
+j.onpointerdown=e=>{if(performance.now()-tapT<300)handOff[i].set(0,0,0);tapT=performance.now();j.setPointerCapture(e.pointerId);mv(e)};
+j.onpointermove=e=>{if(j.hasPointerCapture(e.pointerId))mv(e)};j.onpointerup=j.onpointercancel=()=>handJoy[i]=null}}
 const cvs=renderer.domElement;
 cvs.addEventListener('pointerdown',e=>{if(e.pointerType=='touch')fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:performance.now(),far:0})});
 cvs.addEventListener('pointermove',e=>{const p=fingers.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;p.far+=Math.abs(dx)+Math.abs(dy);yaw-=dx*.005;pitch=Math.max(-1.5,Math.min(1.5,pitch-dy*.005))});
@@ -222,18 +231,18 @@ if(x.src.hand){const j=J.map(n=>x.h.joints[n]);if(!j.every(Boolean)){myHands[i].
 else{const b=x.src.gamepad.buttons,c=Math.max(b[0]?.value||0,b[1]?.value||0);down=c>.5;pts=pose(side,c*1.1,x.grip.getWorldPosition(V()),x.ray.getWorldQuaternion(new T.Quaternion()))}}
 else if(cam){const h=mp[i];if(!h){myHands[i].visible=false;s.pts=[];s.down=false;if(s.obj){s.obj.held=null;s.obj.v.set(0,0,0);s.obj=null}return}
 tracked=true;pts=h.flatMap(p=>p.clone().applyQuaternion(headQ).add(headP).toArray());down=h[4].distanceTo(h[8])<(s.down?.055:.035)}
-else{down=hold[i]||(i?mouse[2]||keys.KeyE:mouse[0]||keys.KeyQ);pts=pose(side,down?1:.15,V(side*.22,-.22,-.45).applyQuaternion(headQ).add(headP),headQ)}
+else{down=hold[i]||(i?mouse[2]||keys.KeyE:mouse[0]||keys.KeyQ);pts=pose(side,down?1:.15,V(side*.22,-.22,-.45).add(handOff[i]).applyQuaternion(headQ).add(headP),headQ)}
 myHands[i].visible=true;s.pts=pts;drawHand(myHands[i],pts);
 const tip=V(...pts.slice(24,27)),gp=tip.clone().add(V(...pts.slice(12,15))).multiplyScalar(.5);
 if(dt>0)s.vel.lerp(gp.clone().sub(s.last).divideScalar(dt),.4);s.last.copy(gp);
 if(panel.visible&&(x||tracked)){const l=panel.worldToLocal(tip.clone()),t=Math.abs(l.z)<.02&&Math.abs(l.x)<.24&&Math.abs(l.y)<.3;if(t&&!s.touch)panelPress({x:l.x/.48+.5,y:l.y/.6+.5});s.touch=t}
 if(down&&!s.down){let hit=null;
 if(panel.visible&&(x||tracked)){if(tracked)rc.set(headP,gp.clone().sub(headP).normalize());else rc.set(x.ray.getWorldPosition(V()),V(0,0,-1).applyQuaternion(x.ray.getWorldQuaternion(new T.Quaternion())));hit=rc.intersectObject(panel)[0]}
-if(hit)panelPress(hit.uv);else{let o;if(x||tracked)o=objs.filter(o=>o.held==null&&o.m.position.distanceTo(gp)<.2+.1*cfg.sz).sort((a,b)=>a.m.position.distanceTo(gp)-b.m.position.distanceTo(gp))[0];
+if(hit)panelPress(hit.uv);else{let o;o=objs.filter(o=>o.held==null&&o.m.position.distanceTo(gp)<.2+.1*cfg.sz).sort((a,b)=>a.m.position.distanceTo(gp)-b.m.position.distanceTo(gp))[0];
 if(!x&&!o){rc.set(headP,tracked?gp.clone().sub(headP).normalize():V(0,0,-1).applyQuaternion(headQ));const h=rc.intersectObjects(objs.filter(o=>o.held==null).map(o=>o.m))[0];if(h&&h.distance<4)o=objs.find(o=>o.m==h.object)}
 if(o){s.obj=o;o.held=i;o.owner=id;beep(300,.1,'sine',600)}
 else if(tracked){rc.set(headP,gp.clone().sub(headP).normalize());const t=rc.ray.intersectPlane(new T.Plane(V(0,1,0),0),V());if(t&&t.distanceTo(headP)<10&&!blocked(t.x,t.z,0)){rig.position.x+=t.x-headP.x;rig.position.z+=t.z-headP.z;rig.position.y=0;beep(900,.12,'sine',300)}}}}
-if(s.obj){const o=s.obj;o.m.position.copy(x||tracked?gp:V(side*.2,-.15,-.8).applyQuaternion(headQ).add(headP));
+if(s.obj){const o=s.obj;o.m.position.copy(x||tracked?gp:V(side*.2,-.15,-.8).add(handOff[i]).applyQuaternion(headQ).add(headP));
 if(!down){o.held=null;o.v.copy(x||tracked?s.vel:V(0,.1,-1).applyQuaternion(headQ).multiplyScalar(8)).clampLength(0,15);s.obj=null;beep(600,.15,'triangle',150)}}
 s.down=down;
 if(tracked&&!i){const w=V(...pts.slice(0,3)),a=V(...pts.slice(15,18)).sub(w),b=V(...pts.slice(51,54)).sub(w),palm=b.cross(a).normalize().dot(headP.clone().sub(w).normalize())>.8;if(palm&&!s.palm)togglePanel();s.palm=palm}
@@ -245,7 +254,7 @@ function jump(){if(vy==0){vy=5;beep(250,.2,'square',600)}}
 const clock=new T.Clock();
 renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05),vr=renderer.xr.isPresenting;$('x').hidden=vr;
 if(!vr){if(!stereo&&!cam)panel.visible=false;camera.position.set(0,1.6,0);if(gyro)camera.quaternion.setFromAxisAngle(V(0,1,0),yaw-rig.rotation.y).multiply(gyro);else camera.rotation.set(pitch,yaw-rig.rotation.y,0,'YXZ');
-pollPad(dt);const walk=stereo&&fingers.size>1;
+pollPad(dt);moveHands(dt);const walk=stereo&&fingers.size>1;
 const d=V(!!keys.KeyD-!!keys.KeyA+joy.x+padWalk.x,0,!!keys.KeyS-!!keys.KeyW+joy.y+padWalk.y-walk).clampLength(0,1).applyAxisAngle(V(0,1,0),new T.Euler().setFromQuaternion(camera.quaternion,'YXZ').y+rig.rotation.y).multiplyScalar(3.5*dt);move(d.x,d.z);if(keys.Space)jump()}
 scene.updateMatrixWorld();camera.getWorldPosition(headP);camera.getWorldQuaternion(headQ);
 const g=ground(headP.x,headP.z,rig.position.y);vy-=12*dt;rig.position.y+=vy*dt;if(rig.position.y<=g){rig.position.y=g;vy=0}
